@@ -147,6 +147,9 @@ class Budget(Base):
     __tablename__ = "budgets"
     __table_args__ = (
         UniqueConstraint("user_id", "category_id", "month", name="uq_budgets_user_category_month"),
+        CheckConstraint("is_enabled OR NOT rollover_enabled", name="ck_budgets_disabled_no_rollover"),
+        CheckConstraint("limit_amount > 0 AND limit_amount <= 999999999999.99", name="ck_budgets_positive_base"),
+        CheckConstraint("month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' AND month NOT LIKE '0000-%'", name="ck_budgets_month_valid"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -154,9 +157,21 @@ class Budget(Base):
     category_id = Column(Integer, ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False)
     month = Column(String(7), nullable=False)  # Format: YYYY-MM
     limit_amount = Column(Numeric(14, 2), nullable=False)
+    is_enabled = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    rollover_enabled = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     user = relationship("User", back_populates="budgets")
     category = relationship("Category")
+
+
+class BudgetPolicyMetadata(Base):
+    __tablename__ = "budget_policy_metadata"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_budget_policy_metadata_singleton"),
+        CheckConstraint("activation_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' AND activation_month NOT LIKE '0000-%'", name="ck_budget_policy_activation_valid"),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=False)
+    activation_month = Column(String(7), nullable=False)
 
 
 class FinancialGoal(Base):

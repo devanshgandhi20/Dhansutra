@@ -26,7 +26,7 @@ from modules.finance.automate import WebhookPayload, resolve_category
 from modules.finance.transaction_integrity import lock_owned_accounts, validate_postwrite_investments
 from modules.finance.models import InvestmentValuationMember
 from modules.finance.models import (
-    Account, AccountType, Budget, Category, FinancialGoal, GoalContribution, IgnoredSourceId,
+    Account, AccountType, Budget, BudgetPolicyMetadata, Category, FinancialGoal, GoalContribution, IgnoredSourceId,
     RecurringTransaction, Transaction, TransactionType,
 )
 from modules.users.models import User
@@ -565,6 +565,9 @@ def export_json(current_user: User = Depends(get_current_user), db: Session = De
     ).all()
     goals = db.query(FinancialGoal).filter(FinancialGoal.user_id == current_user.id).all()
     budgets = db.query(Budget).filter(Budget.user_id == current_user.id).all()
+    budget_metadata = db.query(BudgetPolicyMetadata).filter(BudgetPolicyMetadata.id == 1).first()
+    if budget_metadata is None:
+        raise HTTPException(503, "Budget policy metadata missing; export cannot preserve provenance")
     recurring = db.query(RecurringTransaction).filter(RecurringTransaction.user_id == current_user.id).all()
     contributions = (
         db.query(GoalContribution)
@@ -587,8 +590,9 @@ def export_json(current_user: User = Depends(get_current_user), db: Session = De
     )
 
     archive = {
-        # PH2.5: Additive backup format; no restore endpoint is implied.
-        "backup_schema_version": 2,
+        # PH2.5/2.6: Additive backup format; no restore endpoint is implied.
+        "backup_schema_version": 3,
+        "budget_policy_activation_month": budget_metadata.activation_month,
         "export_date": datetime.utcnow().isoformat(),
         "accounts": [
             {
@@ -665,6 +669,9 @@ def export_json(current_user: User = Depends(get_current_user), db: Session = De
                 "category_id": b.category_id,
                 "month": b.month,
                 "limit_amount": float(b.limit_amount),
+                "stored_base_amount_exact": str(b.limit_amount),
+                "is_enabled": b.is_enabled,
+                "rollover_enabled": b.rollover_enabled,
             }
             for b in budgets
         ],

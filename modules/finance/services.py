@@ -3,12 +3,11 @@ from decimal import Decimal
 from typing import Dict, List, Tuple
 
 from sqlalchemy import and_, func, or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from modules.finance.models import (
     Account,
     AccountType,
-    Budget,
     Transaction,
     TransactionType,
 )
@@ -19,6 +18,7 @@ from modules.finance.schemas import (
 )
 
 from modules.finance.valuation import effective_investment_value
+from modules.finance.budget_service import read_budget_editor
 
 ZERO = Decimal("0.00")
 
@@ -38,53 +38,7 @@ class FinanceService:
 
     @staticmethod
     def get_monthly_budget_status(db: Session, user_id: int, month_str: str) -> List[BudgetStatusResponse]:
-        year, month = map(int, month_str.split("-"))
-        start, end = _month_bounds(year, month)
-
-        budgets = (
-            db.query(Budget)
-            .options(joinedload(Budget.category))
-            .filter(Budget.user_id == user_id, Budget.month == month_str)
-            .all()
-        )
-        if not budgets:
-            return []
-
-        # One grouped query for every category instead of one query per budget.
-        spent_by_category: Dict[int, Decimal] = {
-            category_id: _dec(total)
-            for category_id, total in db.query(Transaction.category_id, func.coalesce(func.sum(Transaction.amount), 0))
-            .filter(
-                Transaction.user_id == user_id,
-                Transaction.type == TransactionType.EXPENSE,
-                Transaction.category_id.in_([b.category_id for b in budgets]),
-                Transaction.date >= start,
-                Transaction.date < end,
-            )
-            .group_by(Transaction.category_id)
-            .all()
-        }
-
-        results: List[BudgetStatusResponse] = []
-        for b in budgets:
-            spent = spent_by_category.get(b.category_id, ZERO)
-            limit = b.limit_amount
-            remaining = limit - spent
-            pct = round(float((spent / limit) * 100), 2) if limit > 0 else 0.0
-
-            results.append(
-                BudgetStatusResponse(
-                    category_id=b.category_id,
-                    category_name=b.category.name if b.category else "Unknown",
-                    month=b.month,
-                    limit_amount=limit,
-                    spent_amount=spent,
-                    remaining_amount=remaining,
-                    usage_percentage=pct,
-                )
-            )
-
-        return results
+        return read_budget_editor(db, user_id, month_str).statuses
 
     @staticmethod
     def calculate_account_balances(db: Session, user_id: int) -> List[AccountBalanceSummary]:
