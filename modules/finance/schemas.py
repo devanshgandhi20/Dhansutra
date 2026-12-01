@@ -3,35 +3,77 @@ import datetime as _dt
 import re
 from decimal import Decimal
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from modules.finance.models import AccountType, TransactionType, RecurringFrequency
 
 # ---------------- BUDGETS ----------------
-class BudgetBase(BaseModel):
-    category_id: int
-    month: str = Field(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$")  # YYYY-MM format
-    limit_amount: Decimal = Field(..., gt=0)
+class BudgetChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    category_id: int = Field(..., gt=0)
+    limit_amount: Decimal = Field(..., ge=0, max_digits=14, decimal_places=2)
+    is_enabled: bool = True
+    rollover_enabled: bool = False
+
+    @model_validator(mode="after")
+    def validate_policy(self):
+        if self.is_enabled and self.limit_amount <= 0:
+            raise ValueError("Enabled budgets require a positive base limit")
+        if not self.is_enabled and (self.limit_amount != 0 or self.rollover_enabled):
+            raise ValueError("Disabled budgets require zero allowance and rollover OFF")
+        return self
 
 
-class BudgetCreate(BudgetBase):
-    pass
+class BudgetCreate(BudgetChange):
+    month: str = Field(..., pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    expected_revision: str = Field(..., pattern=r"^[0-9]{1,19}$")
 
 
-class BudgetResponse(BudgetBase):
-    id: int
+class BudgetBulkSave(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    month: str = Field(..., pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    expected_revision: str = Field(..., pattern=r"^[0-9]{1,19}$")
+    changes: List[BudgetChange] = Field(..., max_length=1000)
+
+
+class BudgetResponse(BaseModel):
+    id: int  # Real source event ID, never a fabricated monthly row.
     user_id: int
-
-    model_config = ConfigDict(from_attributes=True)
+    category_id: int
+    month: str  # Requested month.
+    source_month: str
+    limit_amount: Decimal  # Base allowance (zero when disabled).
+    is_enabled: bool
+    rollover_enabled: bool
+    rollover_amount: Decimal
+    effective_limit_amount: Decimal
+    projected: bool
 
 
 class BudgetStatusResponse(BaseModel):
     category_id: int
     category_name: str
     month: str
-    limit_amount: Decimal
+    source_month: str
+    base_limit_amount: Decimal
+    rollover_enabled: bool
+    rollover_amount: Decimal
+    effective_limit_amount: Decimal
+    limit_amount: Decimal  # Backward-compatible effective allowance for all status consumers.
     spent_amount: Decimal
     remaining_amount: Decimal
     usage_percentage: float
+    projected: bool
+
+
+class BudgetEditorResponse(BaseModel):
+    month: str
+    activation_month: str
+    current_month: str
+    editable: bool
+    revision: str
+    configs: List[BudgetResponse]
+    statuses: List[BudgetStatusResponse]
+    projected: bool
 
 
 # ---------------- GOALS & CONTRIBUTIONS ----------------

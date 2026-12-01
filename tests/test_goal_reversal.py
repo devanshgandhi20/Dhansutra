@@ -82,6 +82,8 @@ class TestGoalReversal(unittest.TestCase):
         query = MagicMock()
         query.filter.return_value = query
         query.with_for_update.return_value = query
+        query.populate_existing.return_value = query
+        query.one_or_none.return_value = result
         query.first.return_value = result
         return query
 
@@ -93,11 +95,14 @@ class TestGoalReversal(unittest.TestCase):
         # 2. Locked contribution
         # 3. Original transaction
         # 4. Original source account
-        # 5. Locked reserve account
+        # 5. Reserve discovery (unlocked)
+        # 6–7. Shared sorted account locks, refreshed via one_or_none()
         db.query.side_effect = [
             self.query_result(self.goal),
             self.query_result(self.contribution),
             self.query_result(self.original_tx),
+            self.query_result(self.source),
+            self.query_result(self.reserve),
             self.query_result(self.source),
             self.query_result(self.reserve),
         ]
@@ -126,11 +131,13 @@ class TestGoalReversal(unittest.TestCase):
             db=db,
         )
 
-    def assert_conflict(self, action):
+    def assert_conflict(self, action, detail=None):
         with self.assertRaises(HTTPException) as ctx:
             action()
 
         self.assertEqual(ctx.exception.status_code, 409)
+        if detail is not None:
+            self.assertIn(detail, ctx.exception.detail)
 
     def test_successful_full_reversal(self):
         db = self.make_db()
@@ -147,6 +154,8 @@ class TestGoalReversal(unittest.TestCase):
         ):
             result = self.reverse(db)
 
+        # The real shared lock helper must execute both refreshed row locks.
+        self.assertEqual(db.query.call_count, 7)
         db.add.assert_called_once()
         db.flush.assert_called_once()
         db.commit.assert_called_once()
@@ -222,7 +231,7 @@ class TestGoalReversal(unittest.TestCase):
             "calculate_account_balances",
             return_value=[balance],
         ):
-            self.assert_conflict(lambda: self.reverse(db))
+            self.assert_conflict(lambda: self.reverse(db), "insufficient funds")
 
         self.assertEqual(
             self.goal.saved_amount,
@@ -278,7 +287,7 @@ class TestGoalReversal(unittest.TestCase):
         # associated with its original contribution.
         self.goal.saved_amount = Decimal("49.00")
 
-        self.assert_conflict(lambda: self.reverse(db))
+        self.assert_conflict(lambda: self.reverse(db), "Goal saved amount is insufficient")
 
         self.assertEqual(
             self.goal.saved_amount,
