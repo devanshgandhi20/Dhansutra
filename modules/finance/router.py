@@ -20,12 +20,13 @@ from modules.finance.schemas import (
     AccountCreate, AccountUpdate, AccountResponse,
     CategoryCreate, CategoryResponse,
     TransactionCreate, TransactionResponse, TransactionUpdate,
-    TransferCreate, BudgetCreate, BudgetResponse, BudgetStatusResponse,
+    TransferCreate, BudgetCreate, BudgetBulkSave, BudgetResponse, BudgetStatusResponse, BudgetEditorResponse,
     GoalCreate, GoalResponse, GoalContributionCreate, GoalContributionResponse,
     DashboardSummaryResponse,
     RecurringCreate, RecurringUpdate, RecurringResponse, GoalContributionReversalCreate,
 )
 from modules.finance.services import FinanceService
+from modules.finance.budget_service import read_budget_editor, save_budget_changes
 from modules.finance.valuation import set_valuation_snapshot
 from modules.finance.valuation_membership_store import replace_investment_valuation_members
 from modules.finance.valuation_transaction_reconciliation import (
@@ -1192,7 +1193,16 @@ def get_budgets(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return db.query(Budget).filter(Budget.user_id == current_user.id, Budget.month == month).all()
+    return read_budget_editor(db, current_user.id, month).configs
+
+
+@router.get("/budgets/editor", response_model=BudgetEditorResponse)
+def get_budget_editor(
+    month: str = Query(..., pattern=MONTH_PATTERN),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return read_budget_editor(db, current_user.id, month)
 
 
 @router.post("/budgets", response_model=BudgetResponse, status_code=status.HTTP_201_CREATED)
@@ -1201,36 +1211,17 @@ def set_budget(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    get_usable_category(db, current_user.id, data.category_id)
+    result = save_budget_changes(db, current_user.id, data.month, data.expected_revision, [data], require_policy=True)
+    return next(b for b in result.configs if b.category_id == data.category_id)
 
-    def find_existing():
-        return db.query(Budget).filter(
-            Budget.user_id == current_user.id,
-            Budget.category_id == data.category_id,
-            Budget.month == data.month,
-        ).first()
 
-    existing_budget = find_existing()
-    if existing_budget:
-        existing_budget.limit_amount = data.limit_amount
-        db.commit()
-        db.refresh(existing_budget)
-        return existing_budget
-
-    budget = Budget(**data.model_dump(), user_id=current_user.id)
-    db.add(budget)
-    try:
-        db.commit()
-    except IntegrityError:
-        # two saves for the same category+month raced; the unique constraint caught it, so update instead
-        db.rollback()
-        budget = find_existing()
-        if not budget:
-            raise
-        budget.limit_amount = data.limit_amount
-        db.commit()
-    db.refresh(budget)
-    return budget
+@router.post("/budgets/bulk", response_model=BudgetEditorResponse)
+def set_budgets_bulk(
+    data: BudgetBulkSave,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return save_budget_changes(db, current_user.id, data.month, data.expected_revision, data.changes)
 
 
 @router.get("/budgets/status", response_model=List[BudgetStatusResponse])

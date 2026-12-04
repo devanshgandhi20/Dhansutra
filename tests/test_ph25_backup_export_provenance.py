@@ -8,6 +8,7 @@ from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
+from fastapi import HTTPException
 
 from sqlalchemy import Boolean, Column, Date, ForeignKey, Integer, Numeric, String, create_engine, or_
 from sqlalchemy.orm import Session, declarative_base
@@ -81,6 +82,12 @@ class Budget(Base):
     category_id=Column(Integer)
     month=Column(String)
     limit_amount=Column(Numeric(14,2))
+    is_enabled=Column(Boolean,default=True,nullable=False)
+    rollover_enabled=Column(Boolean,default=False,nullable=False)
+class BudgetPolicyMetadata(Base):
+    __tablename__='budget_policy_metadata'
+    id=Column(Integer,primary_key=True)
+    activation_month=Column(String)
 class RecurringTransaction(Base):
     __tablename__='recurring'
     id=Column(Integer,primary_key=True)
@@ -107,6 +114,7 @@ class EnumCompatibleQuery:
     def filter(self,*a): self.query=self.query.filter(*a); return self
     def join(self,*a): self.query=self.query.join(*a); return self
     def order_by(self,*a): self.query=self.query.order_by(*a); return self
+    def first(self): return self.query.first()
     def all(self):
         values=self.query.all()
         if self.model in (Account,Transaction,Category,RecurringTransaction):
@@ -138,8 +146,8 @@ def load_export():
     code=compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),'export_json-only','exec')
     env={'Account':Account,'InvestmentValuationMember':InvestmentValuationMember,
          'Category':Category,'Transaction':Transaction,'FinancialGoal':FinancialGoal,
-         'Budget':Budget,'RecurringTransaction':RecurringTransaction,'GoalContribution':GoalContribution,
-         'or_':or_,'Response':Response,'json':json,'date':date,'datetime':datetime}
+         'Budget':Budget,'BudgetPolicyMetadata':BudgetPolicyMetadata,'RecurringTransaction':RecurringTransaction,'GoalContribution':GoalContribution,
+         'or_':or_,'HTTPException':HTTPException,'Response':Response,'json':json,'date':date,'datetime':datetime}
     exec(code,env)
     return env['export_json']
 
@@ -172,7 +180,10 @@ class BackupProvenanceTests(unittest.TestCase):
             FinancialGoal(id=2,user_id=8,name='Secret',target_amount=D('200'),saved_amount=D('0')),
             GoalContribution(id=1,goal_id=1,account_id=2,amount=D('10'),date=date(2026,1,1),note='yes'),
             GoalContribution(id=2,goal_id=2,account_id=3,amount=D('25'),date=date(2026,1,1),note='no'),
-            Budget(id=1,user_id=7,category_id=1,month='2026-11',limit_amount=D('400')),
+            BudgetPolicyMetadata(id=1,activation_month='2026-11'),
+            Budget(id=1,user_id=7,category_id=3,month='2026-11',limit_amount=D('400'),rollover_enabled=True),
+            Budget(id=2,user_id=7,category_id=3,month='2026-12',limit_amount=D('400'),is_enabled=False),
+            Budget(id=3,user_id=8,category_id=2,month='2026-11',limit_amount=D('700')),
             RecurringTransaction(id=1,user_id=7,description='Plan',amount=D('5'),type='EXPENSE',account_id=2,frequency='MONTHLY',next_date=date(2026,12,1)),
         ])
         self.session.commit()
@@ -220,7 +231,15 @@ class BackupProvenanceTests(unittest.TestCase):
     def test_anchor_date_and_start_preserved(self):
         a,_=self.archive();self.assertEqual(a['accounts'][0]['starting_balance'],100.0);self.assertEqual(a['accounts'][0]['anchor_date'],'2026-01-01')
     def test_backup_schema_version(self):
-        a,_=self.archive();self.assertEqual(a['backup_schema_version'],2)
+        a,_=self.archive();self.assertEqual(a['backup_schema_version'],3)
+    def test_budget_policy_provenance(self):
+        a,_=self.archive()
+        self.assertEqual(a['budget_policy_activation_month'],'2026-11')
+        rows={b['id']:b for b in a['budgets']}
+        self.assertEqual(set(rows),{1,2})
+        self.assertEqual(rows[1]['stored_base_amount_exact'],'400.00')
+        self.assertTrue(rows[1]['rollover_enabled'])
+        self.assertFalse(rows[2]['is_enabled'])
     def test_json_response_contract(self):
         _,r=self.archive();self.assertEqual(r.media_type,'application/json');self.assertIn('attachment; filename=dhansutra_backup_',r.headers['Content-Disposition'])
     def test_deterministic_member_order(self):

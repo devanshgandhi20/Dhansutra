@@ -20,6 +20,7 @@ from fastapi import HTTPException
 from sqlalchemy import UniqueConstraint
 
 from modules.finance.models import (
+    Account,
     AccountType,
     FinancialGoal,
     GoalContribution,
@@ -46,7 +47,7 @@ from modules.finance.imports import (
     commit_receipts,
     webhook_ingest_transactions,
 )
-from modules.finance.schemas import GoalContributionCreate
+from modules.finance.schemas import AccountCreate, GoalContributionCreate, TransactionCreate
 
 
 class TestGoalTransferLink(unittest.TestCase):
@@ -73,8 +74,46 @@ class TestGoalTransferLink(unittest.TestCase):
         # Row-locking query:
         # db.query(...).filter(...).with_for_update().first()
         query.with_for_update.return_value.first.side_effect = next_result
+        # PH2.5: transaction refresh after acquiring account locks.
+        query.populate_existing.return_value.with_for_update.return_value.first.side_effect = next_result
 
         return db
+    def configure_account_locks(self, db, *rows):
+        """Supply explicit (ID, row-or-None) fixtures for actual shared account locks.
+
+        Refuse unexpected IDs or owners rather than returning truthy MagicMocks.
+        Ordinary first()/all() query fixtures remain independent of these locks.
+        """
+        ordered = sorted(rows, key=lambda pair: pair[0])
+        pending = iter(ordered)
+        expected_calls = next((i + 1 for i, (_, row) in enumerate(ordered) if row is None), len(ordered))
+        query = db.query.return_value.filter.return_value
+
+        def locked_row():
+            account_id, row = next(pending)
+            self.assertEqual(db.query.call_args.args, (Account,))
+            predicates = db.query.return_value.filter.call_args.args
+            self.assertEqual(len(predicates), 2)
+            self.assertTrue(predicates[0].compare(Account.id == account_id))
+            self.assertTrue(predicates[1].compare(Account.user_id == self.user.id))
+            if row is not None:
+                self.assertEqual(row.id, account_id)
+                self.assertEqual(row.user_id, self.user.id)
+            return row
+
+        lock_result = query.populate_existing.return_value.with_for_update.return_value.one_or_none
+        lock_result.side_effect = locked_row
+        self.addCleanup(lambda: self.assertEqual(lock_result.call_count, expected_calls))
+
+    def ordinary_accounts(self, db, *ids):
+        rows = []
+        for account_id in ids:
+            account = self.make_account(AccountType.BANK)
+            account.id = account_id
+            rows.append(account)
+        self.configure_account_locks(db, *((row.id, row) for row in rows))
+        return rows
+
     def make_reversal_link_db(self, tx):
         """
         Simulate a reversal transfer linked to a goal contribution,
@@ -144,16 +183,19 @@ class TestGoalTransferLink(unittest.TestCase):
             type=tx_type,
             amount=Decimal("500.00"),
             account_id=21,
-            from_account_id=21,
-            to_account_id=22,
+            from_account_id=21 if tx_type == TransactionType.TRANSFER else None,
+            to_account_id=22 if tx_type == TransactionType.TRANSFER else None,
+            income_period=None,
             source_id=None,
         )
 
-    def assert_conflict(self, action):
+    def assert_conflict(self, action, detail=None):
         with self.assertRaises(HTTPException) as ctx:
             action()
 
         self.assertEqual(ctx.exception.status_code, 409)
+        if detail is not None:
+            self.assertIn(detail, ctx.exception.detail)
     def test_cannot_edit_goal_reversal_when_reserve_lookup_fails(self):
         # PH2.2 reversal: Goal & Reserves -> Bank.
         tx = self.make_transaction()
@@ -260,11 +302,13 @@ class TestGoalTransferLink(unittest.TestCase):
 
         source = SimpleNamespace(
             id=21,
+            user_id=self.user.id,
             type=source_type,
         )
 
         reserve = SimpleNamespace(
             id=22,
+            user_id=self.user.id,
             type=AccountType.GOAL_RESERVE,
         )
 
@@ -272,6 +316,7 @@ class TestGoalTransferLink(unittest.TestCase):
 
         query.with_for_update.return_value.first.return_value = goal
         query.order_by.return_value.first.return_value = reserve
+        self.configure_account_locks(db, (source.id, source), (reserve.id, reserve))
 
         def assign_generated_id():
             for call in db.add.call_args_list:
@@ -356,8 +401,10 @@ class TestGoalTransferLink(unittest.TestCase):
             tx,
             None,  # No linked goal contribution
             None,  # No GOAL_RESERVE account
+            tx, None, None,  # Refreshed row, repeat goal checks
         )
 
+        self.ordinary_accounts(db, tx.account_id)
         update = MagicMock()
         update.model_dump.return_value = {
             "description": "Updated description"
@@ -400,8 +447,10 @@ class TestGoalTransferLink(unittest.TestCase):
             tx,
             None,  # No linked goal contribution
             None,  # No GOAL_RESERVE account
+            tx, None, None,  # Refreshed row, repeat goal checks
         )
 
+        self.ordinary_accounts(db, tx.account_id)
         delete_transaction(
             transaction_id=tx.id,
             current_user=self.user,
@@ -516,7 +565,12 @@ class TestGoalTransferLink(unittest.TestCase):
 
         # Transaction exists, no contribution link,
         # and neither account is GOAL_RESERVE.
-        db = self.make_db(tx, None, None)
+        bank1 = self.make_account(AccountType.BANK)
+        bank1.id = 21
+        bank2 = self.make_account(AccountType.BANK)
+        bank2.id = 22
+        db = self.make_db(tx, None, None, bank1, bank2, tx, None, None)
+        self.configure_account_locks(db, (21, bank1), (22, bank2))
 
         update = MagicMock()
         update.model_dump.return_value = {
@@ -543,10 +597,10 @@ class TestGoalTransferLink(unittest.TestCase):
             tx,
             None,  # No linked contribution
             None,  # No GOAL_RESERVE account
-            None,  # Source-account lookup
-            None,  # Destination-account lookup
+            tx, None, None,  # Refreshed row, repeat goal checks
         )
 
+        self.ordinary_accounts(db, 21, 22)
         delete_transaction(
             transaction_id=tx.id,
             current_user=self.user,
@@ -581,18 +635,16 @@ class TestGoalTransferLink(unittest.TestCase):
             "type": AccountType.BANK
         }
 
-        with patch(
-            "modules.finance.router.get_owned_account",
-            return_value=account,
-        ):
-            self.assert_conflict(
-                lambda: update_account(
-                    account_id=account.id,
-                    data=data,
-                    current_user=self.user,
-                    db=db,
-                )
-            )
+        self.configure_account_locks(db, (account.id, account))
+        self.assert_conflict(
+            lambda: update_account(
+                account_id=account.id,
+                data=data,
+                current_user=self.user,
+                db=db,
+            ),
+            'type cannot be changed',
+        )
 
         self.assertEqual(
             account.type,
@@ -609,18 +661,16 @@ class TestGoalTransferLink(unittest.TestCase):
             "starting_balance": Decimal("500.00")
         }
 
-        with patch(
-            "modules.finance.router.get_owned_account",
-            return_value=account,
-        ):
-            self.assert_conflict(
-                lambda: update_account(
-                    account_id=account.id,
-                    data=data,
-                    current_user=self.user,
-                    db=db,
-                )
-            )
+        self.configure_account_locks(db, (account.id, account))
+        self.assert_conflict(
+            lambda: update_account(
+                account_id=account.id,
+                data=data,
+                current_user=self.user,
+                db=db,
+            ),
+            'starting balance cannot',
+        )
 
         self.assertEqual(
             account.starting_balance,
@@ -637,16 +687,13 @@ class TestGoalTransferLink(unittest.TestCase):
             "name": "My Goal Reserves"
         }
 
-        with patch(
-            "modules.finance.router.get_owned_account",
-            return_value=account,
-        ):
-            update_account(
-                account_id=account.id,
-                data=data,
-                current_user=self.user,
-                db=db,
-            )
+        self.configure_account_locks(db, (account.id, account))
+        update_account(
+            account_id=account.id,
+            data=data,
+            current_user=self.user,
+            db=db,
+        )
 
         self.assertEqual(
             account.name,
@@ -664,17 +711,15 @@ class TestGoalTransferLink(unittest.TestCase):
         # Account is referenced by a historical contribution.
         db = self.make_db((51,))
 
-        with patch(
-            "modules.finance.router.get_owned_account",
-            return_value=account,
-        ):
-            self.assert_conflict(
-                lambda: delete_account(
-                    account_id=account.id,
-                    current_user=self.user,
-                    db=db,
-                )
-            )
+        self.configure_account_locks(db, (account.id, account))
+        self.assert_conflict(
+            lambda: delete_account(
+                account_id=account.id,
+                current_user=self.user,
+                db=db,
+            ),
+            'referenced by financial goal',
+        )
 
         db.delete.assert_not_called()
         db.commit.assert_not_called()
@@ -686,17 +731,15 @@ class TestGoalTransferLink(unittest.TestCase):
         # no transaction or contribution records exist.
         db = self.make_db(None, None, None)
 
-        with patch(
-            "modules.finance.router.get_owned_account",
-            return_value=account,
-        ):
-            self.assert_conflict(
-                lambda: delete_account(
-                    account_id=account.id,
-                    current_user=self.user,
-                    db=db,
-                )
-            )
+        self.configure_account_locks(db, (account.id, account))
+        self.assert_conflict(
+            lambda: delete_account(
+                account_id=account.id,
+                current_user=self.user,
+                db=db,
+            ),
+            'cannot be deleted directly',
+        )
 
         db.delete.assert_not_called()
         db.commit.assert_not_called()
@@ -707,15 +750,12 @@ class TestGoalTransferLink(unittest.TestCase):
         # No contributions, transactions or recurring items.
         db = self.make_db(None, None, None)
 
-        with patch(
-            "modules.finance.router.get_owned_account",
-            return_value=account,
-        ):
-            delete_account(
-                account_id=account.id,
-                current_user=self.user,
-                db=db,
-            )
+        self.configure_account_locks(db, (account.id, account))
+        delete_account(
+            account_id=account.id,
+            current_user=self.user,
+            db=db,
+        )
 
         db.delete.assert_called_once_with(account)
         db.commit.assert_called_once()
@@ -734,23 +774,15 @@ class TestGoalTransferLink(unittest.TestCase):
             with self.subTest(transaction_type=tx_type):
                 db = MagicMock()
 
-                data = MagicMock()
-                data.type = tx_type
-                data.account_id = reserve.id
-                data.category_id = None
-                data.source_id = None
-
-                with patch(
-                    "modules.finance.router.get_owned_account",
-                    return_value=reserve,
-                ):
-                    self.assert_conflict(
-                        lambda: create_transaction(
-                            data=data,
-                            current_user=self.user,
-                            db=db,
-                        )
-                    )
+                data = TransactionCreate(
+                    type=tx_type, account_id=reserve.id,
+                    amount=Decimal("500.00"), date=date(2026, 10, 26),
+                )
+                self.configure_account_locks(db, (reserve.id, reserve))
+                self.assert_conflict(
+                    lambda: create_transaction(data=data, current_user=self.user, db=db),
+                    "cannot be a Goal & Reserves account",
+                )
 
                 db.add.assert_not_called()
                 db.commit.assert_not_called()
@@ -758,11 +790,13 @@ class TestGoalTransferLink(unittest.TestCase):
     def test_cannot_transfer_into_reserve(self):
         bank = SimpleNamespace(
             id=21,
+            user_id=self.user.id,
             type=AccountType.BANK,
         )
         reserve = self.make_account(AccountType.GOAL_RESERVE)
 
-        db = self.make_db(bank, reserve)
+        db = MagicMock()
+        self.configure_account_locks(db, (bank.id, bank), (reserve.id, reserve))
 
         data = SimpleNamespace(
             from_account_id=bank.id,
@@ -777,7 +811,8 @@ class TestGoalTransferLink(unittest.TestCase):
                 data=data,
                 current_user=self.user,
                 db=db,
-            )
+            ),
+            'cannot be a Goal & Reserves account',
         )
 
         db.add.assert_not_called()
@@ -787,10 +822,12 @@ class TestGoalTransferLink(unittest.TestCase):
         reserve = self.make_account(AccountType.GOAL_RESERVE)
         bank = SimpleNamespace(
             id=21,
+            user_id=self.user.id,
             type=AccountType.BANK,
         )
 
-        db = self.make_db(reserve, bank)
+        db = MagicMock()
+        self.configure_account_locks(db, (bank.id, bank), (reserve.id, reserve))
 
         data = SimpleNamespace(
             from_account_id=reserve.id,
@@ -805,7 +842,8 @@ class TestGoalTransferLink(unittest.TestCase):
                 data=data,
                 current_user=self.user,
                 db=db,
-            )
+            ),
+            'cannot be a Goal & Reserves account',
         )
 
         db.add.assert_not_called()
@@ -839,7 +877,8 @@ class TestGoalTransferLink(unittest.TestCase):
                     data=data,
                     current_user=self.user,
                     db=db,
-                )
+                ),
+                'cannot be a Goal & Reserves account',
             )
 
         self.assertEqual(tx.account_id, 21)
@@ -849,31 +888,13 @@ class TestGoalTransferLink(unittest.TestCase):
         bank = self.make_account(AccountType.BANK)
         db = MagicMock()
 
-        data = MagicMock()
-        data.type = TransactionType.EXPENSE
-        data.account_id = bank.id
-        data.category_id = None
-        data.source_id = None
-
-        data.model_dump.return_value = {
-            "type": TransactionType.EXPENSE,
-            "account_id": bank.id,
-            "category_id": None,
-            "amount": Decimal("250.00"),
-            "date": date(2026, 10, 26),
-            "description": "Groceries",
-            "source_id": None,
-        }
-
-        with patch(
-            "modules.finance.router.get_owned_account",
-            return_value=bank,
-        ):
-            tx = create_transaction(
-                data=data,
-                current_user=self.user,
-                db=db,
-            )
+        data = TransactionCreate(
+            type=TransactionType.EXPENSE, account_id=bank.id,
+            amount=Decimal("250.00"), date=date(2026, 10, 26),
+            description="Groceries",
+        )
+        self.configure_account_locks(db, (bank.id, bank))
+        tx = create_transaction(data=data, current_user=self.user, db=db)
 
         self.assertEqual(tx.type, TransactionType.EXPENSE)
         self.assertEqual(tx.account_id, bank.id)
@@ -1053,18 +1074,16 @@ class TestGoalTransferLink(unittest.TestCase):
             "type": AccountType.GOAL_RESERVE,
         }
 
-        with patch(
-            "modules.finance.router.get_owned_account",
-            return_value=account,
-        ):
-            self.assert_conflict(
-                lambda: update_account(
-                    account_id=account.id,
-                    data=data,
-                    current_user=self.user,
-                    db=db,
-                )
-            )
+        self.configure_account_locks(db, (account.id, account))
+        self.assert_conflict(
+            lambda: update_account(
+                account_id=account.id,
+                data=data,
+                current_user=self.user,
+                db=db,
+            ),
+            'cannot be converted',
+        )
 
         self.assertEqual(account.type, AccountType.BANK)
         db.commit.assert_not_called()
@@ -1090,14 +1109,10 @@ class TestGoalTransferLink(unittest.TestCase):
     def test_can_create_zero_balance_reserve(self):
         db = MagicMock()
 
-        data = MagicMock()
-        data.type = AccountType.GOAL_RESERVE
-        data.starting_balance = Decimal("0.00")
-        data.model_dump.return_value = {
-            "name": "Goal & Reserves",
-            "type": AccountType.GOAL_RESERVE,
-            "starting_balance": Decimal("0.00"),
-        }
+        data = AccountCreate(
+            name="Goal & Reserves", type=AccountType.GOAL_RESERVE,
+            starting_balance=Decimal("0.00"),
+        )
 
         account = create_account(
             data=data,
@@ -1126,7 +1141,8 @@ class TestGoalTransferLink(unittest.TestCase):
         reserve = self.make_account(AccountType.GOAL_RESERVE)
         db = MagicMock()
 
-        db.query.return_value.filter.return_value.first.return_value = reserve
+        db.query.return_value.filter.return_value.all.return_value = [reserve]
+        self.configure_account_locks(db)
 
         item = SimpleNamespace(
             source_id=None,
@@ -1155,7 +1171,8 @@ class TestGoalTransferLink(unittest.TestCase):
         bank.id = 21
 
         db = MagicMock()
-        db.query.return_value.filter.return_value.first.return_value = bank
+        db.query.return_value.filter.return_value.all.return_value = [bank]
+        self.configure_account_locks(db, (bank.id, bank))
 
         item = SimpleNamespace(
             source_id=None,
@@ -1196,6 +1213,7 @@ class TestGoalTransferLink(unittest.TestCase):
             None,
             bank,
         ]
+        self.configure_account_locks(db, (bank.id, bank))
 
         item = SimpleNamespace(
             source_id=None,
@@ -1230,9 +1248,10 @@ class TestGoalTransferLink(unittest.TestCase):
 
         # Both account-selection queries must restrict to BANK.
         filter_calls = db.query.return_value.filter.call_args_list
-        self.assertEqual(len(filter_calls), 2)
+        self.assertEqual(len(filter_calls), 3)
+        # Third query is the owned account row lock, checked by the fixture.
 
-        for filter_call in filter_calls:
+        for filter_call in filter_calls[:2]:
             sql = " AND ".join(
                 str(expression.compile(
                     compile_kwargs={"literal_binds": True}
@@ -1277,11 +1296,13 @@ class TestGoalTransferLink(unittest.TestCase):
     def test_manual_transfer_missing_account_returns_404(self):
         source = SimpleNamespace(
             id=21,
+            user_id=self.user.id,
             type=AccountType.BANK,
         )
 
         destination = SimpleNamespace(
             id=22,
+            user_id=self.user.id,
             type=AccountType.BANK,
         )
 
@@ -1293,7 +1314,8 @@ class TestGoalTransferLink(unittest.TestCase):
                 missing_source=from_acc is None,
                 missing_destination=to_acc is None,
             ):
-                db = self.make_db(from_acc, to_acc)
+                db = MagicMock()
+                self.configure_account_locks(db, (21, from_acc), (22, to_acc))
 
                 data = SimpleNamespace(
                     from_account_id=21,
