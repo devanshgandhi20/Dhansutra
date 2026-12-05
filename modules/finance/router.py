@@ -25,6 +25,9 @@ from modules.finance.schemas import (
     DashboardSummaryResponse,
     RecurringCreate, RecurringUpdate, RecurringResponse, GoalContributionReversalCreate,
 )
+from fastapi import Response
+from modules.finance.schemas import DescriptionSuggestionsRequest, DescriptionSuggestionsResponse
+from modules.finance.description_suggestions import find_description_suggestions
 from modules.finance.services import FinanceService
 from modules.finance.budget_service import read_budget_editor, save_budget_changes
 from modules.finance.valuation import set_valuation_snapshot
@@ -634,6 +637,20 @@ def delete_category(
 # -------------------------------------------------------------
 # TRANSACTIONS & TRANSFERS
 # -------------------------------------------------------------
+# PH2.7A: authenticated, read-only search. Existing finance CSRF middleware applies.
+@router.post("/transactions/description-suggestions", response_model=DescriptionSuggestionsResponse)
+def get_description_suggestions(
+    data: DescriptionSuggestionsRequest,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return DescriptionSuggestionsResponse(suggestions=find_description_suggestions(
+        db, Transaction.__table__, current_user.id, data.query, data.limit
+    ))
+
+
 @router.get("/transactions", response_model=List[TransactionResponse])
 def get_transactions(
     month: Optional[str] = Query(None, pattern=MONTH_PATTERN),

@@ -43,8 +43,7 @@
     mobItem.onclick = () => switchTab('insights', mobItem);
     document.querySelector('.mobile-bottom-nav').insertBefore(mobItem, document.querySelector('.mobile-bottom-nav').lastElementChild);
 
-    document.querySelector('main.container').insertAdjacentHTML('beforeend', `
-        <section id="tab-insights" style="display:none;">
+    $('tab-insights').insertAdjacentHTML('beforeend', `
             <div class="dashboard-grid">
                 <div class="card"><div class="card-header"><h2 class="section-title">Next 30 Days</h2></div><div id="insForecast"></div></div>
                 <div class="card"><div class="card-header"><h2 class="section-title">Subscriptions</h2></div><div id="insSubs"></div></div>
@@ -53,7 +52,7 @@
                 <div class="card"><div class="card-header"><h2 class="section-title">Top Merchants</h2></div><div id="insMerchants"></div></div>
                 <div class="card"><div class="card-header"><h2 class="section-title" id="insReviewTitle">Monthly Review</h2></div><div id="insReview"></div></div>
             </div>
-        </section>`);
+        `);
 
     // ---------- Cash-flow forecast ----------
     function occurrences(r, end) {
