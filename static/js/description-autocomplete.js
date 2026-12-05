@@ -94,7 +94,7 @@
         const raw = input.value;
         const q = raw.trim();
         const length = Array.from(q).length;
-        if (state.composing || length === 1 || length > 255 || q.includes('\0')) return;
+        if (state.composing || length > 255 || q.includes('\0')) return;
         const generation = state.generation;
         const valid = () => active === state && state.generation === generation &&
             state.input.value === raw && document.activeElement === input && visible(input);
