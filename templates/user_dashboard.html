@@ -891,6 +891,7 @@
             font-family: 'Plus Jakarta Sans', sans-serif;
         }
     </style>
+    <link rel="stylesheet" href="/static/css/description-autocomplete.css">
     <link rel="stylesheet" href="/static/css/fun.css">
 </head>
 
@@ -1268,10 +1269,7 @@
                 <div class="form-group" style="position: relative;">
                     <label for="txDescription">Description</label>
                     <input type="text" id="txDescription" class="form-control" placeholder="e.g. Swiggy, House Rent"
-                        required autocomplete="off">
-                    <div id="descSuggestionsList"
-                        style="display:none; position:absolute; left:0; right:0; top:100%; z-index:2500; background:var(--surface); border:1px solid var(--border); border-radius:8px; max-height:160px; overflow-y:auto; box-shadow:var(--shadow-modal); margin-top:4px;">
-                    </div>
+                        required autocomplete="off" data-description-autocomplete>
                 </div>
                 <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.5rem;">
                     <button type="button" class="btn btn-ghost" onclick="closeModal('modalTransaction')">Cancel</button>
@@ -1515,7 +1513,7 @@
                     aria-label="Close dialog">✕</button>
             </div>
             <div class="form-group"><label for="recDesc">Description</label><input type="text" id="recDesc"
-                    class="form-control" placeholder="e.g. House Rent, SIP" autocomplete="off"></div>
+                    class="form-control" placeholder="e.g. House Rent, SIP" autocomplete="off" data-description-autocomplete></div>
             <div class="form-row">
                 <div class="form-group"><label for="recAmount">Amount (₹)</label><input type="number" id="recAmount"
                         class="form-control" min="0.01" step="any"></div>
@@ -2549,41 +2547,7 @@
             }
         }
 
-        const descInput = document.getElementById('txDescription');
-        const suggList = document.getElementById('descSuggestionsList');
-
-        function showSuggestions(filterText = '') {
-            if (!suggList) return;
-            const q = filterText.toLowerCase().trim();
-            const uniqueNotes = Array.from(new Set(transactions.map(t => t.description))).filter(Boolean);
-            const matches = q ? uniqueNotes.filter(n => n.toLowerCase().includes(q)) : uniqueNotes.slice(0, 8);
-
-            if (!matches.length) {
-                suggList.style.display = 'none';
-                return;
-            }
-
-            suggList.innerHTML = matches.map(n => `
-        <div class="sugg-item" style="padding: 10px 14px; cursor: pointer; border-bottom: 1px solid var(--border-subtle); font-size: 13px;" data-val="${sanitize(n)}">
-            ${sanitize(n)}
-        </div>
-    `).join('');
-            suggList.style.display = 'block';
-
-            suggList.querySelectorAll('.sugg-item').forEach(item => {
-                item.onmousedown = (e) => {
-                    e.preventDefault();
-                    descInput.value = item.dataset.val;
-                    suggList.style.display = 'none';
-                };
-            });
-        }
-
-        descInput.addEventListener('input', e => showSuggestions(e.target.value));
-        descInput.addEventListener('focus', () => showSuggestions(descInput.value));
-        descInput.addEventListener('blur', () => {
-            setTimeout(() => { if (suggList) suggList.style.display = 'none'; }, 200);
-        });
+        // PH2.7A: description suggestions are handled by the shared component.
 
         function _populateSelectsBase() {
             const accSelect = document.getElementById('txAccount');
@@ -4650,6 +4614,7 @@
                 }));
 
                 document.getElementById('stagingCount').textContent = stagedSync.length;
+                window.DhanSutraDescriptionAutocomplete?.close();
                 document.getElementById('stagingItemsList').innerHTML = stagedSync.map((t, idx) => {
                     const isInc = t.type === 'INCOME';
                     return `
@@ -4667,9 +4632,12 @@
                 </span>
             </div>
             <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-top:6px;">
-                <input type="text" class="form-control inp-stage-desc" data-idx="${idx}" 
-                       value="${sanitize(t.description)}" placeholder="Description / Note" 
-                       style="padding:4px 8px; font-size:12px;">
+                <div class="ds-desc-field">
+                    <input type="text" class="form-control inp-stage-desc" data-idx="${idx}"
+                           value="${sanitize(t.description)}" placeholder="Description / Note"
+                           aria-label="Receipt ${idx + 1} description" autocomplete="off" data-description-autocomplete
+                           style="padding:4px 8px; font-size:12px;">
+                </div>
                 <select class="form-control sel-stage-cat" data-idx="${idx}" 
                         style="padding:4px 8px; font-size:12px;">
                     <option value="">Select Category...</option>
@@ -4682,6 +4650,7 @@
     `;
                 }).join('');
                 document.getElementById('gmailStagingWrap').style.display = 'block';
+                window.DhanSutraDescriptionAutocomplete?.initialize(document.getElementById('stagingItemsList'));
             } catch (err) {
                 console.error(err);
                 showToast('Failed to connect to backend', 'error');
@@ -4776,6 +4745,7 @@
 
         let modalZIndex = 2000;
         function openModal(id) {
+            window.DhanSutraDescriptionAutocomplete?.close();
             lastFocusedElement = document.activeElement;
             const modal = document.getElementById(id);
             modal.classList.add('active');
@@ -4789,6 +4759,7 @@
         }
 
         function closeModal(id) {
+            window.DhanSutraDescriptionAutocomplete?.close();
             if (id === 'modalTransaction') {
                 const f = document.getElementById('formTransaction');
                 if (f) f.reset();
@@ -4919,6 +4890,8 @@
             }
         };
     </script>
+
+    <script src="/static/js/description-autocomplete.js"></script>
 
     <!-- Feature Modules Externalized -->
     <script src="/static/js/insights.js"></script>

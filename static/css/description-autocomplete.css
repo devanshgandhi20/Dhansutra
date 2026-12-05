@@ -1,0 +1,33 @@
+/* PH2.7A: in-flow suggestions avoid clipping inside scrollable modals/receipt rows. */
+.ds-desc-field { min-width: 0; }
+.ds-desc-options {
+    margin-top: 4px;
+    max-height: 144px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+}
+.ds-desc-options[hidden] { display: none !important; }
+.ds-desc-option {
+    padding: 8px 10px;
+    min-height: 36px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.ds-desc-option:last-child { border-bottom: none; }
+.ds-desc-option:hover, .ds-desc-option[aria-selected="true"] {
+    background: var(--surface);
+    outline: 2px solid var(--palace-teal);
+    outline-offset: -2px;
+}
+.ds-desc-status { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+.ds-desc-status:not(:empty) { margin-top: 4px; }
+@media (max-width: 600px) {
+    .ds-desc-option { min-height: 44px; }
+}
