@@ -1,0 +1,17 @@
+/* PH2.7B: scoped, responsive account overview. */
+#accountsSummaryContainer { margin-bottom:1.5rem; }
+.ph27-groups { display:grid; gap:.6rem; min-width:0; }
+.ph27-group { border:1px solid var(--border); border-radius:12px; background:var(--surface); min-width:0; overflow:hidden; }
+.ph27-group-toggle { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,auto) auto; align-items:center; gap:.65rem; padding:.9rem; width:100%; text-align:left; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.ph27-group-toggle:focus-visible { outline:2px solid var(--palace-teal); outline-offset:-3px; }
+.ph27-group-icon { font-size:1.2rem; }
+.ph27-group-label,.ph27-group-amount,.ph27-account-name { display:flex; flex-direction:column; gap:.2rem; min-width:0; overflow-wrap:anywhere; }
+.ph27-group-amount { text-align:right; font-variant-numeric:tabular-nums; }
+.ph27-group-panel { border-top:1px solid var(--border-subtle); padding:.1rem .9rem; }
+.ph27-group-panel[hidden] { display:none !important; }
+.ph27-account-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto); gap:.6rem; align-items:center; padding:.65rem 0; border-bottom:1px solid var(--border-subtle); }
+.ph27-account-row:last-child { border-bottom:0; }
+.ph27-account-row > strong { text-align:right; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.ph27-total-value { font-weight:700; font-size:1.1rem; overflow-wrap:anywhere; }
+.ph27-composition { display:flex; flex-wrap:wrap; gap:.4rem .9rem; }
+@media(max-width:480px){ .ph27-group-toggle { gap:.4rem; padding:.75rem .5rem; font-size:.88rem; } .ph27-group-icon { font-size:1rem; } .ph27-group-panel { padding:.1rem .6rem; } .ph27-group-amount { max-width:44vw; } .ph27-totals .al-summary-grid { grid-template-columns:1fr; } }
