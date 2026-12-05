@@ -345,3 +345,20 @@ class RecurringResponse(RecurringBase):
     user_id: int
 
     model_config = ConfigDict(from_attributes=True)
+
+# PH2.7A: description search is read-only, but uses a JSON POST to keep text out of URLs.
+class DescriptionSuggestionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(..., strict=True, max_length=255)
+    limit: int = Field(default=10, strict=True, ge=1, le=10)
+
+    @field_validator("query")
+    @classmethod
+    def _valid_search_text(cls, value):
+        if "\x00" in value or any(0xD800 <= ord(c) <= 0xDFFF for c in value):
+            raise ValueError("Invalid description search text")
+        return value
+
+
+class DescriptionSuggestionsResponse(BaseModel):
+    suggestions: List[str]

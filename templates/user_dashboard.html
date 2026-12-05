@@ -891,6 +891,8 @@
             font-family: 'Plus Jakarta Sans', sans-serif;
         }
     </style>
+    <link rel="stylesheet" href="/static/css/accounts-overview.css">
+    <link rel="stylesheet" href="/static/css/description-autocomplete.css">
     <link rel="stylesheet" href="/static/css/fun.css">
 </head>
 
@@ -971,9 +973,9 @@
                 <div data-fun="personality"></div>
                 <p class="caption-text" data-fun="conversion" style="margin-top: 0.7rem;"></p>
             </div>
-            <h2 class="section-title" style="margin-bottom: 0.75rem;">Accounts & Investment Positions <span
+            <h2 class="section-title" style="margin-bottom: 0.75rem;">Accounts Overview <span
                     id="staleBadgeAccounts"></span></h2>
-            <div class="accounts-grid" id="accountsSummaryContainer"></div>
+            <div id="accountsSummaryContainer"></div>
             <div class="card">
                 <div class="card-header">
                     <h2 class="section-title">Net Worth Trend</h2>
@@ -1001,6 +1003,28 @@
                     <div id="upcomingContainer" style="margin-top:0.5rem;"></div>
                 </div>
             </div>
+                    <div class="card" style="border: 1px solid var(--gold);">
+                        <div class="card-header">
+                            <h2 class="section-title">Emergency Fund Runway <span id="staleBadgeEmergency"></span></h2>
+                            <span class="pill" id="efRunwayPill">0.0 Mo Runway</span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: baseline;">
+                            <div class="card-value" id="efCurrentTotal">₹ 0.00</div>
+                            <span class="caption-text" id="efTargetTotal">of ₹ 1,50,000.00 Target</span>
+                        </div>
+                        <div class="progress-track" role="progressbar" aria-label="Emergency Fund Progress">
+                            <div class="progress-fill" id="efProgressBar" style="width: 0%;"></div>
+                        </div>
+                        <div
+                            style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.5rem;">
+                            <span class="caption-text" id="efBurnText">3-mo avg burn: ₹ 0.00</span>
+                            <button class="btn btn-secondary btn-pill" style="padding: 0.3rem 0.75rem; font-size: 11px;"
+                                onclick="openGoalContributionModal()">+ Add Funds</button>
+                        </div>
+                    </div>
+        </section>
+
+        <section id="tab-insights" style="display:none;" aria-label="Insights">
             <div class="dashboard-grid">
                 <div>
                     <div class="card">
@@ -1029,25 +1053,6 @@
                     </div>
                 </div>
                 <div>
-                    <div class="card" style="border: 1px solid var(--gold);">
-                        <div class="card-header">
-                            <h2 class="section-title">Emergency Fund Runway <span id="staleBadgeEmergency"></span></h2>
-                            <span class="pill" id="efRunwayPill">0.0 Mo Runway</span>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                            <div class="card-value" id="efCurrentTotal">₹ 0.00</div>
-                            <span class="caption-text" id="efTargetTotal">of ₹ 1,50,000.00 Target</span>
-                        </div>
-                        <div class="progress-track" role="progressbar" aria-label="Emergency Fund Progress">
-                            <div class="progress-fill" id="efProgressBar" style="width: 0%;"></div>
-                        </div>
-                        <div
-                            style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.5rem;">
-                            <span class="caption-text" id="efBurnText">3-mo avg burn: ₹ 0.00</span>
-                            <button class="btn btn-secondary btn-pill" style="padding: 0.3rem 0.75rem; font-size: 11px;"
-                                onclick="openGoalContributionModal()">+ Add Funds</button>
-                        </div>
-                    </div>
                     <div class="card">
                         <div class="card-header">
                             <h2 class="section-title">Financial Health Quotient <span id="staleBadgeHealth"></span></h2>
@@ -1268,10 +1273,7 @@
                 <div class="form-group" style="position: relative;">
                     <label for="txDescription">Description</label>
                     <input type="text" id="txDescription" class="form-control" placeholder="e.g. Swiggy, House Rent"
-                        required autocomplete="off">
-                    <div id="descSuggestionsList"
-                        style="display:none; position:absolute; left:0; right:0; top:100%; z-index:2500; background:var(--surface); border:1px solid var(--border); border-radius:8px; max-height:160px; overflow-y:auto; box-shadow:var(--shadow-modal); margin-top:4px;">
-                    </div>
+                        required autocomplete="off" data-description-autocomplete>
                 </div>
                 <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.5rem;">
                     <button type="button" class="btn btn-ghost" onclick="closeModal('modalTransaction')">Cancel</button>
@@ -1515,7 +1517,7 @@
                     aria-label="Close dialog">✕</button>
             </div>
             <div class="form-group"><label for="recDesc">Description</label><input type="text" id="recDesc"
-                    class="form-control" placeholder="e.g. House Rent, SIP" autocomplete="off"></div>
+                    class="form-control" placeholder="e.g. House Rent, SIP" autocomplete="off" data-description-autocomplete></div>
             <div class="form-row">
                 <div class="form-group"><label for="recAmount">Amount (₹)</label><input type="number" id="recAmount"
                         class="form-control" min="0.01" step="any"></div>
@@ -2549,41 +2551,7 @@
             }
         }
 
-        const descInput = document.getElementById('txDescription');
-        const suggList = document.getElementById('descSuggestionsList');
-
-        function showSuggestions(filterText = '') {
-            if (!suggList) return;
-            const q = filterText.toLowerCase().trim();
-            const uniqueNotes = Array.from(new Set(transactions.map(t => t.description))).filter(Boolean);
-            const matches = q ? uniqueNotes.filter(n => n.toLowerCase().includes(q)) : uniqueNotes.slice(0, 8);
-
-            if (!matches.length) {
-                suggList.style.display = 'none';
-                return;
-            }
-
-            suggList.innerHTML = matches.map(n => `
-        <div class="sugg-item" style="padding: 10px 14px; cursor: pointer; border-bottom: 1px solid var(--border-subtle); font-size: 13px;" data-val="${sanitize(n)}">
-            ${sanitize(n)}
-        </div>
-    `).join('');
-            suggList.style.display = 'block';
-
-            suggList.querySelectorAll('.sugg-item').forEach(item => {
-                item.onmousedown = (e) => {
-                    e.preventDefault();
-                    descInput.value = item.dataset.val;
-                    suggList.style.display = 'none';
-                };
-            });
-        }
-
-        descInput.addEventListener('input', e => showSuggestions(e.target.value));
-        descInput.addEventListener('focus', () => showSuggestions(descInput.value));
-        descInput.addEventListener('blur', () => {
-            setTimeout(() => { if (suggList) suggList.style.display = 'none'; }, 200);
-        });
+        // PH2.7A: description suggestions are handled by the shared component.
 
         function _populateSelectsBase() {
             const accSelect = document.getElementById('txAccount');
@@ -2685,8 +2653,8 @@
         function renderUI(rawBudgets = []) {
             if (dashboardData) {
                 document.getElementById('heroNetWorth').textContent = formatINR(dashboardData.net_worth);
-                renderAccountCards(dashboardData.accounts || []);
             }
+            renderAccountCards();
             const ms = monthStats();
 
             document.getElementById('valMonthlyIncome').textContent =
@@ -2738,39 +2706,8 @@
             runHooks('renderUI');
         }
 
-        function renderAccountCards(accountSummaries = []) {
-            const container = document.getElementById('accountsSummaryContainer');
-            const staleCls = dataFreshness.summary ? '' : 'is-stale-value';
-            const statusSuffix = dataFreshness.summary ? '' : ' · Stale';
-            container.innerHTML = accountSummaries.map(a => {
-                const accType = String(a.type || '').toUpperCase();
-                const isLiability = accType === 'CREDIT_CARD';
-
-                const balance = Number(a.current_balance ?? a.starting_balance ?? 0);
-                let val = balance;
-
-                if (accType === 'INVESTMENT') {
-                    const mv = Number(a.current_market_value);
-                    if (!isNaN(mv) && mv > 0) {
-                        val = mv;
-                    } else {
-                        val = balance;
-                    }
-                }
-
-                return `
-            <div class="account-card ${accType}">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <span class="caption-text" style="font-weight:700;">${sanitize(a.name)}</span>
-                    <span class="pill">${accType.replace(/_/g, ' ')}</span>
-                </div>
-                <div class="card-value ${staleCls}" style="margin: 4px 0; font-size: 20px; ${isLiability ? 'color:var(--terracotta)' : ''}">
-                    ${formatINR(val)}
-                </div>
-                <span class="caption-text">${accType === 'INVESTMENT' ? (Number(a.current_market_value) > 0 ? 'Market Value' : 'Invested Capital') : (dataFreshness.summary ? 'Reconciled Balance' : 'Last Known Balance')}${statusSuffix}</span>
-            </div>
-        `;
-            }).join('');
+        function renderAccountCards() {
+            window.DhanSutraAccountsOverview.show(document.getElementById('accountsSummaryContainer'), dashboardData, dataFreshness.summary);
         }
 
         function renderRankedOutflows() {
@@ -4073,162 +4010,7 @@
 
         // Enhanced Assets vs Liabilities UI
         function renderAssetsLiabilities() {
-            const box = document.getElementById('assetsLiabContainer');
-            const ratioPill = document.getElementById('assetsLiabRatioPill');
-            const accs = (dashboardData && dashboardData.accounts) || [];
-
-            const val = a => {
-                const t = String(a.type || '').toUpperCase();
-                const mv = Number(a.current_market_value);
-                const bal = Number(a.current_balance ?? a.starting_balance) || 0;
-                if (t === 'INVESTMENT' && !isNaN(mv) && mv > 0) return mv;
-                return bal;
-            };
-
-            const isL = a => String(a.type || '').toUpperCase() === 'CREDIT_CARD';
-            const assets = accs.filter(a => !isL(a)).sort((a, b) => val(b) - val(a));
-            const liabs = accs.filter(isL).sort((a, b) => Math.abs(val(b)) - Math.abs(val(a)));
-
-            const tA = assets.reduce((t, a) => t + Math.max(0, val(a)), 0);
-            const tL = liabs.reduce((t, a) => t + Math.abs(val(a)), 0);
-            const totalPool = Math.max(tA + tL, 1);
-
-            const liquidTotal = assets
-                .filter(a => ['BANK', 'CASH', 'GOAL_RESERVE'].includes(String(a.type || '').toUpperCase()))
-                .reduce((t, a) => t + Math.max(0, val(a)), 0);
-            const invTotal = assets
-                .filter(a => String(a.type || '').toUpperCase() === 'INVESTMENT')
-                .reduce((t, a) => t + Math.max(0, val(a)), 0);
-
-            const liqPct = (liquidTotal / totalPool) * 100;
-            const invPct = (invTotal / totalPool) * 100;
-            const liabPct = (tL / totalPool) * 100;
-
-            if (ratioPill) {
-                if (tL === 0 && tA > 0) {
-                    ratioPill.textContent = 'Debt-Free';
-                    ratioPill.className = 'pill';
-                } else if (tA > 0) {
-                    const dti = (tL / tA) * 100;
-                    ratioPill.textContent = `${dti.toFixed(1)}% Debt Ratio`;
-                    ratioPill.className = dti > 40 ? 'pill danger' : dti > 20 ? 'pill warning' : 'pill';
-                } else {
-                    ratioPill.textContent = 'No Assets';
-                    ratioPill.className = 'pill';
-                }
-            }
-
-            const iconFor = type => {
-                const t = String(type || '').toUpperCase();
-                if (t === 'BANK') return '🏦';
-                if (t === 'CASH') return '💵';
-                if (t === 'INVESTMENT') return '📈';
-                if (t === 'GOAL_RESERVE') return '🎯';
-                if (t === 'CREDIT_CARD') return '💳';
-                return '🏛️';
-            };
-
-            const typeLabelFor = type => {
-                const t = String(type || '').toUpperCase();
-                if (t === 'BANK') return 'Bank';
-                if (t === 'CASH') return 'Cash';
-                if (t === 'INVESTMENT') return 'Investment';
-                if (t === 'GOAL_RESERVE') return 'Reserve';
-                if (t === 'CREDIT_CARD') return 'Credit Card';
-                return t;
-            };
-
-            const staleCls = dataFreshness.summary ? '' : 'is-stale-value';
-
-            const renderAssetRow = a => {
-                const v = val(a);
-                const share = tA > 0 ? Math.max(0, Math.min(100, (v / tA) * 100)) : 0;
-                const isInv = String(a.type || '').toUpperCase() === 'INVESTMENT';
-                const fillClr = isInv ? 'var(--gold)' : 'var(--palace-teal)';
-                return `
-                    <div class="al-item-row">
-                        <div class="al-item-top">
-                            <div class="al-item-left">
-                                <div class="al-item-icon">${iconFor(a.type)}</div>
-                                <div style="min-width:0;">
-                                    <div style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${sanitize(a.name)}</div>
-                                    <div class="caption-text" style="font-size:11px;">${typeLabelFor(a.type)} · ${share.toFixed(1)}% of assets</div>
-                                </div>
-                            </div>
-                            <div style="text-align:right; flex-shrink:0;">
-                                <div class="amount-pos ${staleCls}" style="font-size:13.5px;">${formatINR(v)}</div>
-                            </div>
-                        </div>
-                        <div class="al-mini-track">
-                            <div class="al-mini-fill" style="width:${share.toFixed(1)}%; background:${fillClr};"></div>
-                        </div>
-                    </div>
-                `;
-            };
-
-            const renderLiabRow = a => {
-                const v = Math.abs(val(a));
-                const share = tL > 0 ? Math.max(0, Math.min(100, (v / tL) * 100)) : 0;
-                return `
-                    <div class="al-item-row">
-                        <div class="al-item-top">
-                            <div class="al-item-left">
-                                <div class="al-item-icon">${iconFor(a.type)}</div>
-                                <div style="min-width:0;">
-                                    <div style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${sanitize(a.name)}</div>
-                                    <div class="caption-text" style="font-size:11px;">${typeLabelFor(a.type)} · ${v === 0 ? 'No dues' : `${share.toFixed(1)}% of liabilities`}</div>
-                                </div>
-                            </div>
-                            <div style="text-align:right; flex-shrink:0;">
-                                <div class="${v > 0 ? 'amount-neg' : 'caption-text'} ${staleCls}" style="font-size:13.5px; font-weight:700;">${formatINR(v)}</div>
-                            </div>
-                        </div>
-                        ${v > 0 ? `<div class="al-mini-track"><div class="al-mini-fill" style="width:${share.toFixed(1)}%; background:var(--terracotta);"></div></div>` : ''}
-                    </div>
-                `;
-            };
-
-            box.innerHTML = `
-                <div class="al-summary-grid">
-                    <div class="al-summary-box assets">
-                        <span class="caption-text" style="font-size:11px; text-transform:uppercase; font-weight:700;">Total Assets</span>
-                        <div class="amount-pos ${staleCls}" style="font-size:18px; margin-top:2px;">${formatINR(tA)}</div>
-                        <span class="caption-text" style="font-size:11px;">Liquid: ${formatINR(liquidTotal)} · Inv: ${formatINR(invTotal)}</span>
-                    </div>
-                    <div class="al-summary-box liabs">
-                        <span class="caption-text" style="font-size:11px; text-transform:uppercase; font-weight:700;">Total Liabilities</span>
-                        <div class="${tL > 0 ? 'amount-neg' : 'amount-neutral'} ${staleCls}" style="font-size:18px; margin-top:2px;">${formatINR(tL)}</div>
-                        <span class="caption-text" style="font-size:11px;">${tL === 0 ? '✓ Zero outstanding debt' : `${liabs.length} credit account(s)`}</span>
-                    </div>
-                </div>
-
-                <div class="al-ratio-bar" title="Composition: Liquid Assets vs Investments vs Liabilities">
-                    <div style="width:${liqPct.toFixed(1)}%; background:var(--palace-teal);" title="Liquid Assets: ${formatINR(liquidTotal)}"></div>
-                    <div style="width:${invPct.toFixed(1)}%; background:var(--gold);" title="Investments: ${formatINR(invTotal)}"></div>
-                    <div style="width:${liabPct.toFixed(1)}%; background:var(--terracotta);" title="Liabilities: ${formatINR(tL)}"></div>
-                </div>
-                <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:0.75rem;" class="caption-text">
-                    <span style="display:inline-flex; align-items:center; gap:5px; font-size:11px;"><span style="width:8px; height:8px; border-radius:50%; background:var(--palace-teal); display:inline-block;"></span>Liquid (${Math.round(liqPct)}%)</span>
-                    <span style="display:inline-flex; align-items:center; gap:5px; font-size:11px;"><span style="width:8px; height:8px; border-radius:50%; background:var(--gold); display:inline-block;"></span>Investments (${Math.round(invPct)}%)</span>
-                    <span style="display:inline-flex; align-items:center; gap:5px; font-size:11px;"><span style="width:8px; height:8px; border-radius:50%; background:var(--terracotta); display:inline-block;"></span>Liabilities (${Math.round(liabPct)}%)</span>
-                </div>
-
-                <div class="al-section-label">
-                    <span>Assets (${assets.length})</span>
-                    <span>Share & Balance</span>
-                </div>
-                <div>
-                    ${assets.length ? assets.map(renderAssetRow).join('') : '<div class="caption-text" style="padding:0.5rem 0;">No asset accounts configured.</div>'}
-                </div>
-
-                <div class="al-section-label" style="margin-top:0.9rem;">
-                    <span>Liabilities (${liabs.length})</span>
-                    <span>Outstanding</span>
-                </div>
-                <div>
-                    ${liabs.length ? liabs.map(renderLiabRow).join('') : '<div class="caption-text" style="padding:0.5rem 0;">No liabilities recorded.</div>'}
-                </div>
-            `;
+            window.DhanSutraAccountsOverview.totals(document.getElementById('assetsLiabContainer'), document.getElementById('assetsLiabRatioPill'), dashboardData, dataFreshness.summary);
         }
 
         function renderUpcoming() {
@@ -4650,6 +4432,7 @@
                 }));
 
                 document.getElementById('stagingCount').textContent = stagedSync.length;
+                window.DhanSutraDescriptionAutocomplete?.close();
                 document.getElementById('stagingItemsList').innerHTML = stagedSync.map((t, idx) => {
                     const isInc = t.type === 'INCOME';
                     return `
@@ -4667,9 +4450,12 @@
                 </span>
             </div>
             <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-top:6px;">
-                <input type="text" class="form-control inp-stage-desc" data-idx="${idx}" 
-                       value="${sanitize(t.description)}" placeholder="Description / Note" 
-                       style="padding:4px 8px; font-size:12px;">
+                <div class="ds-desc-field">
+                    <input type="text" class="form-control inp-stage-desc" data-idx="${idx}"
+                           value="${sanitize(t.description)}" placeholder="Description / Note"
+                           aria-label="Receipt ${idx + 1} description" autocomplete="off" data-description-autocomplete
+                           style="padding:4px 8px; font-size:12px;">
+                </div>
                 <select class="form-control sel-stage-cat" data-idx="${idx}" 
                         style="padding:4px 8px; font-size:12px;">
                     <option value="">Select Category...</option>
@@ -4682,6 +4468,7 @@
     `;
                 }).join('');
                 document.getElementById('gmailStagingWrap').style.display = 'block';
+                window.DhanSutraDescriptionAutocomplete?.initialize(document.getElementById('stagingItemsList'));
             } catch (err) {
                 console.error(err);
                 showToast('Failed to connect to backend', 'error');
@@ -4776,6 +4563,7 @@
 
         let modalZIndex = 2000;
         function openModal(id) {
+            window.DhanSutraDescriptionAutocomplete?.close();
             lastFocusedElement = document.activeElement;
             const modal = document.getElementById(id);
             modal.classList.add('active');
@@ -4789,6 +4577,7 @@
         }
 
         function closeModal(id) {
+            window.DhanSutraDescriptionAutocomplete?.close();
             if (id === 'modalTransaction') {
                 const f = document.getElementById('formTransaction');
                 if (f) f.reset();
@@ -4919,6 +4708,9 @@
             }
         };
     </script>
+
+    <script src="/static/js/accounts-overview.js"></script>
+    <script src="/static/js/description-autocomplete.js"></script>
 
     <!-- Feature Modules Externalized -->
     <script src="/static/js/insights.js"></script>
