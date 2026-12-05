@@ -30,9 +30,7 @@ def description_statement(table, user_id: int, query: str, limit: int, *, dialec
     key = func.lower(trimmed)
     filters = [c.user_id == user_id, c.description.is_not(None), trimmed != ""]
     rank = literal(0)
-    if len(q) == 1:
-        filters.append(literal(False))
-    elif q:
+    if q:
         escaped = escape_like(q)
         prefix = key.like(func.lower(literal(escaped + "%")), escape="!")
         contains = key.like(func.lower(literal("%" + escaped + "%")), escape="!")

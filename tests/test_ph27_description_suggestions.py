@@ -91,6 +91,8 @@ class DescriptionTests(unittest.TestCase):
         add('Old Merchant', year=2010, source='CSV'); add('Other private merchant', user=2)
         add('50%_off ! \\'); add('50xxoff'); add('Literal _'); add('Literal X')
         add('!! literal'); add('x literal'); add('<img src=x onerror=alert(1)>')
+        add('Z', year=2010); add('zebra', year=2011, source='GMAIL'); add('ZEBRA', year=2012);
+        add('A z suffix'); add('Z confidential', user=2); add('Zen', year=2013);
         add(None); add(' \t\r\n\u00a0'); add('a'); add('Same Recency A'); add('Same Recency B')
         for i in range(15): add('Bounded '+str(i))
         with engine.begin() as conn: conn.execute(table.insert(), values)
@@ -124,9 +126,31 @@ class DescriptionTests(unittest.TestCase):
         self.assertEqual(len(self.find('')), 8)
         self.assertEqual(len(self.find('bounded')), 10)
         self.assertEqual(len(self.find('bounded', 2)), 2)
-        self.assertEqual(self.find('a'), [])
+        self.assertEqual(self.find('a')[0], 'a')
         self.assertEqual(self.find('same recency'), ['Same Recency B', 'Same Recency A'])
         self.assertNotIn('', self.find(''))
+
+    def test_single_character_full_history_rank_and_owner(self):
+        self.assertEqual(self.find('z'), ['Z', 'ZEBRA', 'Zen', 'A z suffix'])
+        self.assertEqual(self.find(' Z ', 2), ['Z', 'ZEBRA'])
+        self.assertEqual(self.find('z', user=2), ['Z confidential'])
+        self.assertEqual(self.find('~'), [])
+        self.assertEqual(len(self.find('b')), 10)
+        self.assertEqual(self.find('b', 2), ['Bounded 14', 'Bounded 13'])
+
+    def test_single_character_literal_wildcards_and_api(self):
+        self.assertEqual(self.find('%'), ['50%_off ! \\'])
+        self.assertEqual(set(self.find('_')), {'50%_off ! \\', 'Literal _'})
+        self.assertEqual(set(self.find('!')), {'50%_off ! \\', '!! literal'})
+        r = self.client.post(URL, headers=HEADERS, json={'query':'z', 'limit':2})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {'suggestions':['Z', 'ZEBRA']})
+        self.assertEqual(r.headers['cache-control'], 'no-store')
+        self.assertEqual(self.client.post(URL, headers={'X-Requested-With':'XMLHttpRequest'}, json={'query':'z'}).status_code,401)
+        self.assertEqual(self.client.post(URL, headers={'x-test-owner':'1'}, json={'query':'z'}).status_code,403)
+        compiled = service.description_statement(table, 1, '%', 10, dialect='postgresql').compile(dialect=postgresql.dialect())
+        self.assertIn('%!%%', compiled.params.values())
+        self.assertIn('ESCAPE', str(compiled))
 
     def test_real_sqlite_select_only(self):
         statements = []
@@ -135,7 +159,7 @@ class DescriptionTests(unittest.TestCase):
         with engine.connect() as conn:
             before = conn.execute(select(table)).all()
         event.listen(engine, 'before_cursor_execute', listener)
-        try: self.find('swiggy')
+        try: self.find('z')
         finally: event.remove(engine, 'before_cursor_execute', listener)
         self.assertEqual(len(statements), 1)
         self.assertTrue(statements[0].lstrip().upper().startswith('SELECT'))
