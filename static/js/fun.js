@@ -99,7 +99,7 @@
 
   /* ---------- 2. spending weather ---------- */
   function weatherFor(pct) {
-    if (pct == null || isNaN(pct)) return null;
+    if (pct == null || !Number.isFinite(pct)) return null;
     if (pct > CONFIG.weather.stormyAt) return { key: 'stormy', icon: '⛈️', label: 'Stormy', line: 'Budget blown. Take cover.' };
     if (pct >= CONFIG.weather.cloudyAt) return { key: 'cloudy', icon: '☁️', label: 'Cloudy', line: 'Clouds are gathering over the budget.' };
     return { key: 'sunny', icon: '☀️', label: 'Sunny', line: 'Plenty of room left in the budget.' };
@@ -113,7 +113,13 @@
       weatherEl.classList.add('fun-weather');
       if (!mount) document.body.appendChild(weatherEl);
     }
-    if (!w || !isEnabled()) { weatherEl.style.display = 'none'; return; }
+    if (!w || !isEnabled()) {
+      weatherEl.style.display = 'none';
+      weatherEl.removeAttribute('data-weather');
+      weatherEl.title = '';
+      weatherEl.textContent = '';
+      return;
+    }
     weatherEl.style.display = '';
     weatherEl.setAttribute('data-weather', w.key);
     weatherEl.title = w.line;
@@ -140,7 +146,8 @@
   };
   var mascotEl, bubbleEl, bubbleTimer, mascotState;
   function mascotStateFor(pct) {
-    if (pct == null || isNaN(pct) || pct < CONFIG.weather.cloudyAt) return 'smug';
+    if (pct == null || !Number.isFinite(pct)) return null;
+    if (pct < CONFIG.weather.cloudyAt) return 'smug';
     return pct > CONFIG.weather.stormyAt ? 'fainted' : 'nervous';
   }
   function say(text) {
@@ -161,7 +168,13 @@
       document.body.appendChild(bubbleEl);
       document.body.appendChild(mascotEl);
     }
-    if (!isEnabled()) { mascotEl.style.display = 'none'; bubbleEl.style.display = 'none'; return; }
+    if (!state || !isEnabled()) {
+      mascotEl.style.display = 'none'; bubbleEl.style.display = 'none';
+      mascotEl.removeAttribute('data-state');
+      bubbleEl.classList.remove('show'); bubbleEl.textContent = '';
+      clearTimeout(bubbleTimer); mascotState = undefined;
+      return;
+    }
     mascotEl.style.display = '';
     bubbleEl.style.display = '';
     var changed = mascotState !== undefined && state !== mascotState; // never talk on the very first render
@@ -366,6 +379,9 @@
       line.style.display = text ? '' : 'none';
     }
   }
+  function invalidateBudget() {
+    update(Object.assign({}, lastOpts, {budgetUsedPct: null}));
+  }
   function refresh() {
     var g = qs('[data-fun="greeting"]');
     if (g) g.textContent = greeting(g.getAttribute('data-name'));
@@ -395,6 +411,7 @@
 
   window.DhanFun = {
     config: CONFIG,
+    invalidateBudget: invalidateBudget,
     update: update,            // update({ budgetUsedPct: 82, topCategory: { name: 'Food', amount: 4200 }, periodLabel: 'this month' })
     refresh: refresh,          // re-scan greeting / empty-state placeholders
     greeting: greeting,        // greeting('prateek@example.com')
