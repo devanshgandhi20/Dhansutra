@@ -2253,6 +2253,10 @@
             const mStr = formatMonthStr(selectedMonth);
             // Never submit a previous month's editor while a refresh is pending.
             dataFreshness.budgetList = false;
+            dataFreshness.budgets = false;
+            renderBudgetUnavailable();
+            if (window.DhanFun && typeof window.DhanFun.invalidateBudget === 'function') window.DhanFun.invalidateBudget();
+            renderBudgetsUI(lastBudgetList);
             updateBudgetSaveButton();
             const prevMoStr = formatMonthStr(new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() - 1, 1));
             const burnMonths = [0, 1, 2].map(i => formatMonthStr(new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() - i, 1)));
@@ -2672,6 +2676,9 @@
                 renderHealthScore(ms.rate, ms.income, ms.expense);
             } else {
                 // Do not carry another month's health score forward.
+                const budgetContext = getBudgetUsageContext();
+                document.getElementById('lblBudgetUsage').textContent = !budgetContext ? 'Unavailable' : budgetContext.totalCap > 0 ? `${budgetContext.budgetUsage}%` : 'No Cap';
+                document.getElementById('barBudgetUsage').style.width = budgetContext ? `${Math.min(budgetContext.budgetUsage, 100)}%` : '0%';
                 const score = document.getElementById('healthScoreDisplay');
                 if (score) score.textContent = '?';
 
@@ -2800,15 +2807,34 @@
             document.getElementById('efBurnText').textContent = `3-mo avg burn: ${formatINR(e.burn)}${dataFreshness.burn ? '' : ' (stale)'}`;
         }
 
-        function renderHealthScore(savingsRate, income, expenses) {
-            savingsRate = Number(savingsRate) || 0;
-            const savingsScore = savingsRate >= 20 ? 40 : savingsRate > 0 ? Math.round((savingsRate / 20) * 40) : 0;
+        // PH2.8B: one selected-month availability contract for all budget indicators.
+        function getBudgetUsageContext() {
+            if (!dataFreshness.budgets || !dataFreshness.budgetList ||
+                budgetEditorState?.month !== formatMonthStr(selectedMonth) || !Array.isArray(budgets)) return null;
             const capped = budgets.filter(b => Number(b.limit_amount) > 0);
             const totalCap = capped.reduce((a, b) => a + Number(b.limit_amount), 0);
             const totalSpent = capped.reduce((a, b) => a + Number(b.spent_amount || 0), 0);
+            if (!Number.isFinite(totalCap) || !Number.isFinite(totalSpent)) return null;
+            return {totalCap, totalSpent, budgetUsage: totalCap > 0 ? Math.round((totalSpent / totalCap) * 100) : 0};
+        }
+        function renderBudgetUnavailable() {
+            document.getElementById('healthScoreDisplay').textContent = '?';
+            const pill = document.getElementById('healthGradePill');
+            pill.textContent = 'Unavailable';
+            pill.className = 'pill warning';
+            document.getElementById('lblBudgetUsage').textContent = 'Unavailable';
+            document.getElementById('barBudgetUsage').style.width = '0%';
+            document.getElementById('healthInsightsContainer').textContent = 'Budget information unavailable for the selected month.';
+        }
+        function renderHealthScore(savingsRate, income, expenses) {
+            const budgetContext = getBudgetUsageContext();
+            if (!budgetContext) { renderBudgetUnavailable(); return; }
+            savingsRate = Number(savingsRate) || 0;
+            const savingsScore = savingsRate >= 20 ? 40 : savingsRate > 0 ? Math.round((savingsRate / 20) * 40) : 0;
+            const {totalCap} = budgetContext;
             let budgetUsage = 0, budgetDisplay = 'No Cap', budgetScore = 15;
             if (totalCap > 0) {
-                budgetUsage = Math.round((totalSpent / totalCap) * 100);
+                budgetUsage = budgetContext.budgetUsage;
                 budgetDisplay = `${budgetUsage}%`;
                 budgetScore = budgetUsage <= 90 ? 30 : budgetUsage <= 100 ? 22 : Math.max(0, 22 - Math.round((budgetUsage - 100) / 2));
             }
@@ -3141,6 +3167,95 @@
             showToast(editId ? '✓ Transaction updated' : '✓ Transaction saved');
         }
 
+        // PH2.8B: transient drafts belong to the selected month, never to browser storage.
+        const budgetDrafts = new Map();
+        function budgetDraftValue(config) {
+            return {
+                is_enabled: Boolean(config?.is_enabled),
+                rollover_enabled: Boolean(config?.is_enabled && config?.rollover_enabled),
+                limit_amount: config?.is_enabled ? String(config.limit_amount) : ''
+            };
+        }
+        function budgetDraftEqual(a, b) {
+            return a.is_enabled === b.is_enabled && a.rollover_enabled === b.rollover_enabled &&
+                (!a.is_enabled || (/^\d+(?:\.\d{1,2})?$/.test(a.limit_amount.trim()) &&
+                    b.limit_amount.trim() !== '' && Number(a.limit_amount) > 0 &&
+                    Number(a.limit_amount) === Number(b.limit_amount)));
+        }
+        function budgetDraftText(value) {
+            return value.is_enabled ? `base ${value.limit_amount || '(empty)'}, carry ${value.rollover_enabled ? 'on' : 'off'}` : 'disabled';
+        }
+        function rememberBudgetRow(row, state) {
+            if (!state || state !== budgetEditorState || state.month !== formatMonthStr(selectedMonth) || !state.editable || !dataFreshness.budgetList || budgetSaveInProgress) return;
+            const category_id = Number(row.dataset.budgetCid);
+            const is_enabled = row.querySelector('[data-budget-enabled]').checked;
+            const base = row.querySelector('[data-budget-base]');
+            const value = {is_enabled, rollover_enabled: is_enabled && row.querySelector('[data-budget-rollover]').checked, limit_amount: base.value};
+            const saved = budgetDraftValue(state.configs.find(c => c.category_id === category_id));
+            let draft = budgetDrafts.get(state.month);
+            if (budgetDraftEqual(value, saved)) {
+                if (draft) { draft.rows.delete(category_id); if (!draft.rows.size) budgetDrafts.delete(state.month); }
+                return;
+            }
+            if (!draft) { draft = {revision: state.revision, needsReview: false, rows: new Map()}; budgetDrafts.set(state.month, draft); }
+            if (draft.revision !== state.revision) draft.needsReview = true;
+            draft.rows.set(category_id, value);
+        }
+        function reconcileBudgetDraft(month, state) {
+            const draft = budgetDrafts.get(month);
+            if (!draft || budgetSaveInProgress || !dataFreshness.budgetList || state?.month !== month) return draft;
+            for (const [id, value] of draft.rows) {
+                if (categories.some(c => c.id === id && (c.type || '').toUpperCase() === 'EXPENSE') &&
+                    budgetDraftEqual(value, budgetDraftValue(state.configs.find(c => c.category_id === id)))) draft.rows.delete(id);
+            }
+            if (!draft.rows.size) { budgetDrafts.delete(month); return null; }
+            if (draft.revision !== state.revision) draft.needsReview = true;
+            return draft;
+        }
+        function renderBudgetDraftHint(hint, month, draft, orphaned) {
+            if (draft?.rows.size) {
+                hint.textContent += ` Retained draft: ${draft.rows.size} category(s).`;
+                if (orphaned) hint.textContent += ' A draft category is no longer available; discard the draft before saving.';
+                else if (draft.needsReview) hint.textContent += ' Review the saved values shown below; Save will require explicit confirmation.';
+                const discard = document.createElement('button');
+                discard.type = 'button'; discard.className = 'btn btn-ghost btn-pill';
+                discard.textContent = 'Discard draft'; discard.disabled = budgetSaveInProgress;
+                discard.addEventListener('click', () => {
+                    if (budgetSaveInProgress || month !== formatMonthStr(selectedMonth)) return;
+                    if (!window.confirm(`Discard unsaved budget changes for ${month}?`)) return;
+                    budgetDrafts.delete(month); renderBudgetsUI(lastBudgetList);
+                });
+                hint.appendChild(discard);
+            }
+            if (!dataFreshness.budgetList || budgetEditorState?.month !== month) {
+                const reload = document.createElement('button');
+                reload.type = 'button'; reload.className = 'btn btn-secondary btn-pill'; reload.textContent = 'Reload budget data'; reload.disabled = budgetSaveInProgress;
+                reload.addEventListener('click', async () => {
+                    if (budgetSaveInProgress || month !== formatMonthStr(selectedMonth)) return;
+                    reload.disabled = true;
+                    try { await refreshData(true); }
+                    catch (_) { showToast('Budget reload failed; retained changes are still unsaved.', 'error'); }
+                    finally { reload.disabled = false; }
+                });
+                hint.appendChild(reload);
+            }
+        }
+        function hasOrphanedBudgetDraft(month) {
+            const draft = budgetDrafts.get(month);
+            return Boolean(draft && [...draft.rows.keys()].some(id => !categories.some(c => c.id === id && (c.type || '').toUpperCase() === 'EXPENSE')));
+        }
+        function updateBudgetPolicyHint() {
+            const hint = document.getElementById('budgetPolicyHint');
+            const month = formatMonthStr(selectedMonth);
+            const state = budgetEditorState;
+            const matches = state?.month === month;
+            hint.textContent = !matches || !dataFreshness.budgetList
+                ? 'Budget configuration is unavailable or stale. Reload before editing.'
+                : !state.editable ? 'Closed months are read-only. Earlier exact-month history is preserved.'
+                : (state.projected ? 'Future allowance is a projection using recorded expenses. ' : '') +
+                  'Enable a category to set its recurring base. Uncheck to disable from this month. Carry is optional and separate from the base. Later scheduled overrides remain in effect.';
+            renderBudgetDraftHint(hint, month, budgetDrafts.get(month), hasOrphanedBudgetDraft(month));
+        }
         function renderBudgetsUI(rawBudgets = []) {
             const totalCap = budgets.reduce((s, b) => s + Number(b.limit_amount || 0), 0);
             const totalSpent = budgets.reduce((s, b) => s + Number(b.spent_amount || 0), 0);
@@ -3167,7 +3282,12 @@
                 seenCategoryIds.add(b.category_id);
                 return true;
             });
-            if (!activeBudgets.length) {
+            if (!getBudgetUsageContext()) {
+                ['budgetTotalLimit', 'budgetTotalSpent', 'budgetTotalRemaining', 'lblDailySafeSpend'].forEach(id => {
+                    document.getElementById(id).textContent = '?';
+                });
+                rowsContainer.textContent = 'Budget information unavailable or stale for the selected month.';
+            } else if (!activeBudgets.length) {
                 rowsContainer.innerHTML = `
                     <div class="empty-state">
                         <p class="body-text" style="font-weight:600;">No budgets configured</p>
@@ -3192,15 +3312,15 @@
             const state = budgetEditorState;
             const matches = state && state.month === formatMonthStr(selectedMonth);
             const editable = matches && dataFreshness.budgetList && state.editable && !budgetSaveInProgress;
-            const hint = document.getElementById('budgetPolicyHint');
-            hint.textContent = !matches || !dataFreshness.budgetList
-                ? 'Budget configuration is unavailable or stale. Reload before editing.'
-                : !state.editable ? 'Closed months are read-only. Earlier exact-month history is preserved.'
-                : (state.projected ? 'Future allowance is a projection using recorded expenses. ' : '') +
-                  'Enable a category to set its recurring base. Uncheck to disable from this month. Carry is optional and separate from the base. Later scheduled overrides remain in effect.';
+            const month = formatMonthStr(selectedMonth);
+            const draft = reconcileBudgetDraft(month, state);
+            updateBudgetPolicyHint();
             editor.innerHTML = expCategories.map(cat => {
                 const b = matches ? rawBudgets.find(item => item.category_id === cat.id) : null;
-                const enabled = Boolean(b?.is_enabled);
+                const saved = budgetDraftValue(b);
+                const retained = draft?.rows.get(cat.id);
+                const value = retained || saved;
+                const enabled = value.is_enabled;
                 const locked = !editable ? 'disabled' : '';
                 const amountLocked = !editable || !enabled ? 'disabled' : '';
                 const cid = sanitize(String(cat.id));
@@ -3208,11 +3328,12 @@
                 return `
                     <fieldset data-budget-cid="${cid}" style="display:grid; gap:0.4rem; border:1px solid var(--border-color, #aaa); border-radius:8px; padding:0.65rem;" ${locked}>
                         <legend class="caption-text" style="font-weight:600;">${sanitize(cat.name)}</legend>
-                        <span class="caption-text">${sanitize(provenance)}${b && !enabled ? ' · Disabled' : ''}</span>
+                        <span class="caption-text">${sanitize(provenance)}${b && !saved.is_enabled ? ' · Disabled' : ''}</span>
+                        <span class="caption-text">${matches && dataFreshness.budgetList ? 'Saved: ' + sanitize(budgetDraftText(saved)) : 'Saved configuration unavailable'}${retained ? ' · Unsaved draft' : ''}</span>
                         <label class="caption-text"><input type="checkbox" data-budget-enabled ${enabled ? 'checked' : ''}> Enable budget</label>
                         <label class="caption-text" for="budgetBase${cid}">Monthly base limit (₹)</label>
-                        <input id="budgetBase${cid}" type="number" step="0.01" min="0.01" max="999999999999.99" class="form-control" data-budget-base value="${enabled ? sanitize(String(b.limit_amount)) : ''}" ${amountLocked}>
-                        <label class="caption-text"><input type="checkbox" data-budget-rollover ${b?.rollover_enabled ? 'checked' : ''} ${amountLocked}> Carry unspent allowance</label>
+                        <input id="budgetBase${cid}" type="number" step="0.01" min="0.01" max="999999999999.99" class="form-control" data-budget-base value="${sanitize(value.limit_amount)}" ${amountLocked}>
+                        <label class="caption-text"><input type="checkbox" data-budget-rollover ${value.rollover_enabled ? 'checked' : ''} ${amountLocked}> Carry unspent allowance</label>
                         <span class="caption-text">Carry: ${formatINR(b?.rollover_amount || 0)} · Effective: ${formatINR(b?.effective_limit_amount || 0)}</span>
                     </fieldset>`;
             }).join('');
@@ -3220,12 +3341,19 @@
                 const enabled = row.querySelector('[data-budget-enabled]');
                 const base = row.querySelector('[data-budget-base]');
                 const rollover = row.querySelector('[data-budget-rollover]');
+                const remember = () => {
+                    rememberBudgetRow(row, state);
+                    updateBudgetPolicyHint(); updateBudgetSaveButton();
+                };
                 enabled.addEventListener('change', () => {
                     base.disabled = !enabled.checked;
                     rollover.disabled = !enabled.checked;
                     if (!enabled.checked) rollover.checked = false;
                     else base.focus();
+                    remember();
                 });
+                base.addEventListener('input', remember);
+                rollover.addEventListener('change', remember);
             });
             updateBudgetSaveButton();
         }
@@ -3233,7 +3361,8 @@
         function updateBudgetSaveButton() {
             const btn = document.getElementById('saveBudgetBtn');
             if (btn) btn.disabled = budgetSaveInProgress || !dataFreshness.budgetList ||
-                !budgetEditorState?.editable || budgetEditorState.month !== formatMonthStr(selectedMonth);
+                !budgetEditorState?.editable || budgetEditorState.month !== formatMonthStr(selectedMonth) ||
+                hasOrphanedBudgetDraft(formatMonthStr(selectedMonth));
         }
 
         async function saveBudgetLimits() {
@@ -3245,8 +3374,10 @@
                 showToast('Reload the selected budget month before saving.', 'error');
                 return;
             }
+            if (hasOrphanedBudgetDraft(mStr)) { showToast('A draft category is no longer available. Discard the draft before saving.', 'error'); return; }
             const changes = [];
             for (const row of document.querySelectorAll('#budgetEditorFields [data-budget-cid]')) {
+                rememberBudgetRow(row, state);
                 const category_id = Number(row.dataset.budgetCid);
                 const is_enabled = row.querySelector('[data-budget-enabled]').checked;
                 const base = row.querySelector('[data-budget-base]');
@@ -3264,26 +3395,61 @@
                 changes.push({category_id, is_enabled, rollover_enabled, limit_amount});
             }
             if (!changes.length) { showToast('No budget changes to save.'); return; }
+            const draft = budgetDrafts.get(mStr);
+            if (draft?.needsReview || (draft && draft.revision !== state.revision)) {
+                const comparison = changes.map(change => {
+                    const category = categories.find(c => c.id === change.category_id);
+                    const saved = budgetDraftValue(state.configs.find(c => c.category_id === change.category_id));
+                    return `${category?.name || 'Category ' + change.category_id}: saved ${budgetDraftText(saved)}; requested ${budgetDraftText(change)}`;
+                }).join('\n');
+                if (!window.confirm(`Review refreshed budget values for ${mStr}:\n${comparison}\nApply these changes against revision ${state.revision}?`)) return;
+                if (state !== budgetEditorState || mStr !== formatMonthStr(selectedMonth) || !dataFreshness.budgetList) return;
+            }
             budgetSaveInProgress = true;
             updateBudgetSaveButton();
             document.querySelectorAll('#budgetEditorFields fieldset').forEach(row => { row.disabled = true; });
+            const stillSelected = () => mStr === formatMonthStr(selectedMonth);
+            const requireReconciliation = () => {
+                const retained = budgetDrafts.get(mStr);
+                if (retained) retained.needsReview = true;
+                if (stillSelected()) {
+                    dataFreshness.budgetList = false; dataFreshness.budgets = false;
+                    renderBudgetUnavailable();
+                    if (window.DhanFun && typeof window.DhanFun.invalidateBudget === 'function') window.DhanFun.invalidateBudget();
+                }
+            };
             try {
-                const response = await API.saveBudgets({month:mStr, expected_revision:state.revision, changes});
-                if (!(await okOrToast(response, 'Failed to save budgets'))) {
-                    // A stale revision must not be submitted again without a fresh read.
-                    if (response?.status === 409) await refreshData(true);
-                    else if (!response || response.status >= 500) {
-                        dataFreshness.budgetList = false;
-                        showToast('Budget save outcome uncertain. Reload before retrying.', 'error');
+                let response;
+                try { response = await API.saveBudgets({month:mStr, expected_revision:state.revision, changes}); }
+                catch (_) {
+                    requireReconciliation();
+                    showToast(`Budget save outcome for ${mStr} is uncertain. Reload budget data before retrying.`, 'error');
+                    return;
+                }
+                if (!response?.ok) {
+                    const uncertain = !response || !Number.isInteger(response.status) || response.status >= 500 || response.status === 408;
+                    if (uncertain || response.status === 409) requireReconciliation();
+                    try { await okOrToast(response, 'Failed to save budgets'); } catch (_) { showToast('Budget save failed; draft retained.', 'error'); }
+                    if (response?.status === 409 && stillSelected()) {
+                        try { await refreshData(true); } catch (_) { showToast('Budget reload failed; draft retained.', 'error'); }
+                        showToast(`Budget revision changed for ${mStr}. Review retained changes before saving.`, 'error');
+                    } else if (uncertain) {
+                        showToast(`Budget save outcome for ${mStr} is uncertain. Reload budget data before retrying.`, 'error');
                     }
                     return;
                 }
-                dataFreshness.budgetList = false;
-                await refreshData(true);
-                showToast('✓ Budget changes saved');
-            } catch (err) {
-                dataFreshness.budgetList = false;
-                showToast('Budget save could not be confirmed. Reload before retrying.', 'error');
+                // HTTP success establishes the save outcome; refresh is a separate operation.
+                budgetDrafts.delete(mStr);
+                if (stillSelected()) {
+                    dataFreshness.budgetList = false; dataFreshness.budgets = false;
+                    renderBudgetUnavailable();
+                    if (window.DhanFun && typeof window.DhanFun.invalidateBudget === 'function') window.DhanFun.invalidateBudget();
+                    let refreshed = false;
+                    try { refreshed = await refreshData(true); } catch (_) { /* confirmed save, failed refresh */ }
+                    if (!refreshed || (stillSelected() && !getBudgetUsageContext())) {
+                        showToast(`Budget changes saved for ${mStr}; refresh incomplete. Reload affected data.`, 'error');
+                    } else showToast(`Budget changes saved for ${mStr}`);
+                } else showToast(`Budget changes saved for ${mStr}`);
             } finally {
                 budgetSaveInProgress = false;
                 renderBudgetsUI(lastBudgetList);

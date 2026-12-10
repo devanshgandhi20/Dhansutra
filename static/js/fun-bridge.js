@@ -12,11 +12,8 @@
   // ---------- numbers ----------
   // Same maths as the "Budget Discipline" bar in renderHealthScore(), so weather and health score agree.
   function budgetUsedPct() {
-    const capped = arr(typeof budgets !== 'undefined' ? budgets : []).filter(b => Number(b.limit_amount) > 0);
-    const cap = capped.reduce((s, b) => s + Number(b.limit_amount), 0);
-    if (!(cap > 0)) return null; // no budget set this month: no weather
-    const spent = capped.reduce((s, b) => s + (Number(b.spent_amount) || 0), 0);
-    return Math.round((spent / cap) * 100);
+    const context = typeof getBudgetUsageContext === 'function' ? getBudgetUsageContext() : null;
+    return context && context.totalCap > 0 ? context.budgetUsage : null;
   }
 
   const catName = id => {
@@ -105,6 +102,7 @@
   function jokeEmpties() {
     if (!Fun.isEnabled()) return;
     EMPTIES.forEach(([sel, kind, child]) => {
+      if (kind === 'budgets' && (typeof getBudgetUsageContext !== 'function' || !getBudgetUsageContext())) return;
       const box = document.querySelector(sel);
       const el = box && box.querySelector(child);
       if (el) Fun.emptyState(typeof kind === 'function' ? kind() : kind, el);
